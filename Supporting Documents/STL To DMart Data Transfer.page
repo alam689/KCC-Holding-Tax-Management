@@ -1,0 +1,320 @@
+1) Road/TaxZone Data Update  
+select ward,road_code::int,road_name,id,thanaid  from road_names 
+export this data from road_names of STL  to geo_roadstl of HTMS database 
+select 10 zid,'' thanaid,ward,road_code::int,road_name,road_name xdesc,id ,concat(ward,road_code::int) from road_names 
+***concat(ward,road_code::int) for finding Duplicate from excel and remove duplicate data then insert into geo_roadstl
+select zid, xthanaid,(select max(xthanaid) from geo_ward where geo_ward.xwardid=geo_roadstl.xwardid ), xwardid,xroadid,xroadname,xdesc,id from geo_roadstl
+--update geo_roadstl set xthanaid=(select max(xthanaid) from geo_ward where geo_ward.xwardid=geo_roadstl.xwardid )
+*Check Thana Wise Ward List
+SELECT xthanaid,(select xdesc from geo_thana where geo_thana.xthanaid=geo_roadstl.xthanaid), string_agg(DISTINCT xwardid::text, ',' ORDER BY xwardid::text) AS wardids
+FROM   geo_roadstl GROUP  BY xthanaid ORDER  BY xthanaid;
+*Check Duplicate Road/TaxZone
+SELECT zid,xthanaid,xwardid,xroadid,count(*) from geo_roadstl group by zid,xthanaid,xwardid,xroadid having count(*)>1
+*** Insert data from geo_roadstl to live Table geo_road
+	--insert into geo_road(zid,xthanaid,xwardid,xroadid,xroadname,xdesc)
+    --select zid,xthanaid,xwardid,xroadid,xroadname,xdesc from geo_roadstl
+
+
+*** Data Required from STL Taxzone or Road Wise Building Data 
+** gis_roadline,build_road,road_names (have comprehensive Road or TaxZone name), gis_buildings,build_holdings
+2)Building Data Update (xholdid is similar to xroadid of geo_roadstl since no reference Building data found) 
+INSERT INTO geo_buildingstl (zid, xthanaid, xwardid, xroadid, xholdid, xholdname)
+SELECT r.zid,r.xthanaid,r.xwardid,r.xroadid,r.xroadid,'' FROM   geo_roadstl r
+WHERE  NOT EXISTS ( SELECT 1 FROM   geo_buildingstl b WHERE  b.zid= r.zid
+           AND  b.xroadid = r.xroadid AND  b.xholdid = r.xroadid );
+
+*** Insert data from geo_buildingstl to live Table geo_building		   
+	--insert into geo_building(zid,xthanaid,xwardid,xroadid,xholdid,xholdname)
+	--select zid,xthanaid,xwardid,xroadid,xholdid,xholdname from geo_buildingstl
+
+	
+3)Create table from Holding/Taxpayer Master to Transfer data from STL
+CREATE TABLE holding_master_stl (
+    zid                   integer        NOT NULL DEFAULT 10,
+    taxcd                 varchar(50),
+    xoldtaxcode           varchar(50),
+    xthanaid              varchar(20),
+    xwardid               varchar(20),
+    ward                  varchar(50),
+    xroadid               varchar(20),
+    taxzoneid             integer,
+    xholdid               varchar(20),
+    xholdext              varchar(20),
+    xroadname             text,
+    xhousename            varchar(100),
+    xaddress              text,
+    xownername            varchar(200),
+    xownernamebn          varchar(200),
+    xfathername           varchar(200),
+    xspouse               varchar(200),
+    xmobile               varchar(30),
+    bin                   varchar(50),
+    xnid                  varchar(30),
+    xemail                varchar(150),
+    xholding_tax          boolean,
+    xwater_tax            boolean,
+    xlighting_tax         boolean,
+    xconservancy_tax      boolean,
+    xmobile_tower         boolean,
+    xbillboard            boolean,
+    xtenancy              boolean,
+    xholding_type         varchar(100),
+    xproptype             varchar(100),
+    xpurpose              varchar(100),
+    xtaxpayertype         varchar(100),
+    xarea_sqf             numeric(18,2),
+    xstatus               varchar(50),
+    freedom_fighter_lives boolean,
+    id                    integer        PRIMARY KEY,
+    number_of_floors      integer,
+    road_name_id          integer,
+    house_address         text,
+    xhhmembers            integer
+);
+
+
+
+
+*** Export Data in Excel/CSV from STL using bellow Query 
+select 10 zid,taxcd ,taxcd xoldtaxcode,'' xthanaid,SPLIT_PART(taxcd, '-', 1) AS xwardid,ward,
+SPLIT_PART(taxcd, '-', 2) AS xroadid,taxzoneid,
+SPLIT_PART(taxcd, '-', 3) AS xholdid,--holding_number::INTEGER AS xoldholdid,
+holdingext xholdext,address xroadname, '' xhousename,
+address xaddress, ownername xownername,ownernamebengali xownernamebn,fathermothername xfathername,huswifename xspouse ,contact xmobile,
+bin , nid xnid,email xemail,holding_tax xholding_tax,water_tax xwater_tax , lighting_tax xlighting_tax,
+conservancy_tax xconservancy_tax,mobile_tower xmobile_tower , billboard xbillboard, tenancy xtenancy ,
+(select name from holding_types where id=build_holdings.holding_type) xholding_type,
+(select name from property_type where id=build_holdings.proptypeid) xproptype,
+(select name from property_use where id=build_holdings.propuseid) xpurpose,
+(select name from tax_payer_type where id=build_holdings.taxpayertypeid) xtaxpayertype,
+(select name from tax_payer_type where id=build_holdings.taxpayertypeid) xtaxpayertype,area_sqf xarea_sqf,
+case when tax_status_current is null then 'Active' else 'Inactive' end xstatus,
+freedom_fighter_lives,id,number_of_floors,road_name_id,house_address,hhmembers xhhmembers from build_holdings
+
+*** import data using datagrid
+
+Check Data using folowing Query
+select * from holding_master_stl where xwardid::integer not in (select xwardid from geo_ward)
+select * from holding_master_stl where xroadid::integer not in (select xroadid from geo_road)
+SELECT id, taxcd, xroadid FROM holding_master_stl WHERE xroadid IS NULL    OR TRIM(xroadid) !~ '^\d+$';
+update  holding_master_stl  set xroadid=taxcd WHERE xroadid IS NULL    OR TRIM(xroadid) !~ '^\d+$';
+unique Data Check :
+select zid, xwardid, xroadid, xholdid, xholdext,count(*) from holding_master_stl group by zid, xwardid, xroadid, xholdid, xholdext having count(*)>1
+
+***Reomve Duplicate
+SELECT * FROM ( SELECT s.*, ROW_NUMBER() OVER (PARTITION BY zid, taxcd ORDER BY id) AS rn    FROM holding_master_stl s) t WHERE rn > 1;
+DELETE FROM holding_master_stl WHERE id IN ( SELECT id FROM (SELECT id,ROW_NUMBER() OVER (PARTITION BY zid, taxcd ORDER BY id) AS rn
+        FROM holding_master_stl) t WHERE rn > 1);
+SELECT * FROM (SELECT s.*,ROW_NUMBER() OVER (PARTITION BY zid, xwardid, xroadid, xholdid, xholdext ORDER BY id ) AS rn FROM holding_master_stl s) t WHERE rn > 1;
+DELETE FROM holding_master_stl WHERE id IN (SELECT id FROM (SELECT id,ROW_NUMBER() OVER (PARTITION BY zid, xwardid, xroadid, xholdid, xholdext ORDER BY id
+               ) AS rn FROM holding_master_stl) t WHERE rn > 1);
+			   
+Step 1: preview what will be kept and what deleted
+			   
+with ranked as (select ctid as row_id, *,row_number() over (partition by zid, xwardid::integer, xroadid::integer,upper(trim(xholdid)),
+coalesce(nullif(upper(trim(xholdext)), ''), '00') order by (taxcd is null), -- rows with a tax code first
+(xownername is null)::int + (xmobile is null)::int + (xnid is null)::int + (xarea_sqf is null)::int,   -- then the most complete
+ctid) as rn,count(*) over (partition by zid, xwardid::integer, xroadid::integer,upper(trim(xholdid)),coalesce(nullif(upper(trim(xholdext)), ''), '00')) as n
+    from holding_master_stl)
+	select case when rn = 1 then 'KEEP' else 'DELETE' end as action,taxcd, xwardid, xroadid, xholdid, xholdext, xownername, xmobile, xnid, xarea_sqf
+from ranked where n > 1 order by xwardid::integer, xroadid::integer, upper(trim(xholdid)), xholdext, rn;
+
+Step 2: delete
+
+begin;
+with ranked as (select ctid as row_id,row_number() over (partition by zid, xwardid::integer, xroadid::integer,upper(trim(xholdid)),coalesce(nullif(upper(trim(xholdext)), ''), '00')
+		   order by (taxcd is null),(xownername is null)::int + (xmobile is null)::int+ (xnid is null)::int + (xarea_sqf is null)::int,ctid) as rn
+from holding_master_stl)
+delete from holding_master_stl s using ranked r where s.ctid = r.row_id and r.rn > 1;
+
+-- check: must return 0 rows
+select zid, xwardid::integer, xroadid::integer, upper(trim(xholdid)),coalesce(nullif(upper(trim(xholdext)), ''), '00'), count(*)
+from holding_master_stl group by 1, 2, 3, 4, 5 having count(*) > 1;
+commit;  
+ -- or: rollback;  if the counts look wrong
+
+
+
+*** Update Thana ID
+select zid,taxcd,xwardid,xthanaid,(select max(xthanaid) from geo_ward where xwardid=holding_master_stl.xwardid::integer) from holding_master_stl	
+update holding_master_stl set xthanaid=(select max(xthanaid) from geo_ward where xwardid=holding_master_stl.xwardid::integer)	
+** Boolean Fields --xholding_tax, xwater_tax, xlighting_tax,xconservancy_tax, xmobile_tower, xbillboard, xtenancy
+update holding_master_stl set xtenancy=false where xtenancy is null	 
+update holding_master_stl set freedom_fighter_lives=false where freedom_fighter_lives is null
+*** Update Status
+update holding_master_stl set xstatus='Active' where xstatus is null  
+update holding_master_stl set xholdext='' where xholdext is null
+update holding_master_stl set xstatus='Inactive' where xstatus<>'Active'
+select * from  holding_master_stl where taxcd is null
+
+
+
+begin;
+-- 1. drop the constraints that depend on xholdid
+alter table holding_taxpayer drop constraint fk_geo_holding_taxpayer_building;
+alter table holding_taxpayer drop constraint ck_geo_holding_taxpayer_code;
+
+-- 2. xholdid -> varchar(30); existing numbers become 4-digit text (102 -> '0102')
+alter table geo_building        alter column xholdid type varchar(30) using lpad(xholdid::text, 4, '0');
+alter table holding_taxpayer    alter column xholdid type varchar(30) using lpad(xholdid::text, 4, '0');
+alter table holding_assessments alter column xholdid type varchar(30) using lpad(xholdid::text, 4, '0');
+-- (repeat for any other table that has xholdid)
+
+-- 3. widen the tax code everywhere it is stored
+alter table holding_taxpayer    alter column xtaxcode    type varchar(50);
+alter table holding_taxpayer    alter column xoldtaxcode type varchar(50);
+alter table holding_assessments alter column xtaxcode    type varchar(50);
+alter table holding_bill        alter column xtaxcode    type varchar(50);
+alter table holding_collection  alter column xtaxcode    type varchar(50);
+-- (repeat for any other table that has xtaxcode)
+
+-- 4. one stored format: uppercase, no spaces, starts and ends with a letter or digit,
+--    only / and - allowed inside; a holding that is only digits must be at least 4 long ('0102')
+alter table geo_building add constraint ck_geo_building_holdid check (
+    xholdid ~ '^[0-9A-Z]([0-9A-Z/-]*[0-9A-Z])?$'
+    and (xholdid !~ '^[0-9]+$' or length(xholdid) >= 4));
+alter table holding_taxpayer add constraint ck_geo_holding_taxpayer_holdid check (
+    xholdid ~ '^[0-9A-Z]([0-9A-Z/-]*[0-9A-Z])?$'
+    and (xholdid !~ '^[0-9]+$' or length(xholdid) >= 4));
+
+-- 5. tax code check without lpad on xholdid
+alter table holding_taxpayer add constraint ck_geo_holding_taxpayer_code check (
+    xtaxcode = lpad(xwardid::text, 2, '0') || '-' ||
+               lpad(xroadid::text, 3, '0') || '-' ||
+               xholdid || '-' || xholdext);
+
+-- 6. put the FK back
+alter table holding_taxpayer add constraint fk_geo_holding_taxpayer_building
+    foreign key (zid, xthanaid, xwardid, xroadid, xholdid) references geo_building
+    on delete restrict;
+commit;
+
+
+INSERT INTO holding_taxpayer
+    (zid, xtaxcode, xoldtaxcode, xthanaid, xwardid, xroadid, xholdid, xholdext,
+     xroadname, xhousename, xaddress, xownername, xownernamebn, xfathername,
+     xspouse, xmobile, xnid, xarea_sqf, xholding_tax, xwater_tax, xlighting_tax,
+     xconservancy_tax, xmobile_tower, xbillboard, xtenancy, xproptype, xpurpose,
+     xtaxpayertype, xfrdom_fiter, xfloors, xhhmembers, xstatus
+     /* , any remaining column */)
+SELECT
+    zid, taxcd, xoldtaxcode, xthanaid::integer, xwardid::integer, xroadid::integer, xholdid, xholdext,
+    coalesce(xroadname,''), xhousename, xaddress, xownername, xownernamebn, xfathername,
+    xspouse, xmobile, xnid, xarea_sqf, xholding_tax,xwater_tax, xlighting_tax,
+    xconservancy_tax, xmobile_tower, xbillboard, xtenancy, xproptype, xpurpose,
+    xtaxpayertype, freedom_fighter_lives, number_of_floors, xhhmembers, xstatus
+FROM holding_master_stl
+
+*** Assesment Data Transfer
+CREATE TABLE xholdassess (
+    zid                 INTEGER         NOT NULL,
+    xtaxcode            VARCHAR(50),
+    xassesid            VARCHAR(50)     NOT NULL,
+    xholdid             VARCHAR(50),
+    xarea_size          NUMERIC(18,4),
+    taxcd               VARCHAR(50),
+    xdate               DATE,
+    xassessed_by        VARCHAR(100),
+    xassessed_date      DATE,
+    xeffective_date     DATE,
+    xfinal_amount       NUMERIC(18,2),
+    xyearly_tax         NUMERIC(18,2),
+    xquarterly_tax      NUMERIC(18,2),
+    xholding_tax        NUMERIC(18,2),
+    xconservancy_tax    NUMERIC(18,2),
+    xlighting_tax       NUMERIC(18,2),
+    is_active           BOOLEAN,
+    xremarks            VARCHAR(500),
+    CONSTRAINT pk_xholdassess PRIMARY KEY (zid, xassesid)
+);
+
+ select 10 zid,taxcd xtaxcode,id xassesid,holding_id xholdid, area_size xarea_size,taxcd, CAST(application_date AS DATE) xdate ,assessed_by xassessed_by,
+       CAST(assessed_date AS DATE)    xassessed_date, CAST(effective_date AS DATE)   xeffective_date,final_amount xfinal_amount,
+    yearly_tax  xyearly_tax, quarterly_tax xquarterly_tax,holding_tax xholding_tax,conservancy_tax xconservancy_tax,
+     lighting_tax xlighting_tax,is_active,'' xremarks  from  holding_assessments
+ 
+
+
+insert into holding_assessments(zid, xtaxcode,xassesid, xholdid,  xarea_size,taxcd, xdate, xassessed_by,
+         xassessed_date, xeffective_date, xfinal_amount,
+      xyearly_tax,  xquarterly_tax, xholding_tax, xconservancy_tax,
+      xlighting_tax,is_active, xremarks)
+  select  zid, xtaxcode,xassesid, xholdid,  xarea_size,taxcd, xdate, xassessed_by,
+         xassessed_date, xeffective_date, xfinal_amount,
+      xyearly_tax,  xquarterly_tax, xholding_tax, xconservancy_tax,
+      xlighting_tax,is_active, xremarks  from xholdassess
+**** Without taxpayer how assesment exist	  
+select xtaxcode from holding_assessments where xtaxcode not in (select xtaxcode from holding_taxpayer)
+
+
+
+
+-- auto-generated definition
+create table gis_buildings_stl
+(
+    bin                   varchar(7)         not null
+        primary key,
+    bldgasc               varchar(254),
+    ward                  integer,
+    roadcd                varchar(7),
+    roadname              varchar(254),
+    structype             varchar(254),
+    flrcount              numeric(10),
+    bldgarea              double precision,
+    bldguse               integer,
+    usecatg               integer,
+    offcnm                varchar(254),
+    surveyed_date         varchar(24),
+    deleted_at            timestamp,
+    geom                  geometry(MultiPolygon, 4326),
+    created_at            timestamp,
+    updated_at            timestamp,
+    taxstatus             integer default 99 not null,
+    wtrsppl_pmtsts        integer default 99 not null,
+    survey_containment_id varchar(254),
+    survey_bld_category   varchar(254),
+    survey_road_id        varchar(254),
+    survey_bld_use        varchar(254),
+    verify                boolean default false,
+    bld_name              varchar(255),
+    btype                 varchar(254),
+    address               varchar(254),
+    household             varchar(254),
+    familymembers         varchar(254),
+    holdingextension      varchar(254),
+    bld_tenure            varchar(100)
+);
+
+alter table gis_buildings_stl
+    owner to postgres;
+****after create table then import data from stl exported data
+
+
+***********Table wise row count ********************
+select t.table_schema,t.table_name,(select count(*) from information_schema.columns c
+        where c.table_schema = t.table_schema and c.table_name = t.table_name) as column_count,
+       (xpath('/row/n/text()',query_to_xml(format('select count(*) as n from %I.%I', t.table_schema, t.table_name),
+      false, true, '')))[1]::text::bigint as row_count from information_schema.tables t where t.table_type = 'BASE TABLE'
+  and t.table_schema not in ('pg_catalog', 'information_schema') order by t.table_schema, t.table_name;
+
+
+***********Column wise not null row count for single table gis_buildings ********************
+
+select c.ordinal_position as pos,c.column_name,c.data_type,coalesce(x.not_null, 0) as not_null_rows,
+       t.total - coalesce(x.not_null, 0)  as null_rows, round(100.0 * coalesce(x.not_null, 0) / nullif(t.total, 0), 1) as pct_filled
+from information_schema.columns c cross join (select count(*) as total from gis_buildings) t
+left join (select j.key, count(*) as not_null from gis_buildings g,jsonb_each(to_jsonb(g) - 'geom') j     -- every column of the row as key/value
+    where j.value <> 'null'::jsonb group by j.key union all
+    select 'geom', count(geom) from gis_buildings   -- geometry counted directly (faster)
+) x on x.key = c.column_name where c.table_schema = 'public' and c.table_name = 'gis_buildings' order by c.ordinal_position;
+
+
+select * from geo_building
+
+
+
+select bin,ward,roadcd,roadname,structype,flrcount,bldgarea,
+       bldguse,(select name from bldguses where id=gis_buildings_stl.bldguse),
+       usecatg,(select name from usecatgs where id=gis_buildings_stl.usecatg),
+       offcnm,surveyed_date,geom,created_at,updated_at,taxstatus ,
+       wtrsppl_pmtsts,survey_containment_id,survey_road_id,survey_bld_category,survey_road_id,verify,btype from gis_buildings_stl
