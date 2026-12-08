@@ -318,3 +318,60 @@ select bin,ward,roadcd,roadname,structype,flrcount,bldgarea,
        usecatg,(select name from usecatgs where id=gis_buildings_stl.usecatg),
        offcnm,surveyed_date,geom,created_at,updated_at,taxstatus ,
        wtrsppl_pmtsts,survey_containment_id,survey_road_id,survey_bld_category,survey_road_id,verify,btype from gis_buildings_stl
+
+select * from gis_buildings_stl where roadcd is  null
+delete from gis_buildings_stl where roadcd is  null
+--Detail: Key (zid, xthanaid, xwardid, xroadid, xholdid)=(10, 1, 1, 855, R001451) already exists.	   
+
+****final Insert Building query
+insert into geo_building(zid,xthanaid,xwardid,xroadid,xholdid,xholdname,xtype,xstype,xflr_count,xarea,
+       xusage,xcatbuild,xstatus,xboundary,xbin)
+select 10 zid,(select max(xthanaid) from geo_ward where xwardid=gis_buildings_stl.ward) xthanaid,ward xwardid,
+       (select max(xroadid) from geo_road where xwardid=gis_buildings_stl.ward) xroadid,
+        bin xholdid,coalesce(roadname,'') xholdname,btype xtype,structype xtype,flrcount xflr_count,bldgarea xarea,
+       (select name from bldguses where id=gis_buildings_stl.bldguse) xusage,
+       (select name from usecatgs where id=gis_buildings_stl.usecatg) xcatbuild,
+       taxstatus xstatus,geom xboundary,roadcd xbin  from gis_buildings_stl;
+	   
+*****
+1)Building Wise Taxpayer in detail (With Build ID,Taxpayer ID)
+2)TaxZone/Road wise Building in detail (With Build ID,Taxzone/Road ID)
+3)Assessment Data some are based on Yealry tax and some are Quarterly tax
+4)Multiple Active Assesment found for a single Taxpayer
+	SELECT taxcd,name,ROUND(final_amount)::int AS final_amount,ROUND(yearly_tax)::int AS yearly_tax,
+    ROUND(quarterly_tax)::int AS quarterly_tax,ROUND(holding_tax)::int AS holding_tax,
+    ROUND(conservancy_tax)::int  AS conservancy_tax,ROUND(lighting_tax)::int AS lighting_tax,
+    ROUND(holding_tax + conservancy_tax + lighting_tax - quarterly_tax)::int AS diff
+	FROM holding_assessments WHERE is_active = true   AND  ROUND(holding_tax + conservancy_tax + lighting_tax)::int <>  ROUND(quarterly_tax)::int
+	ORDER BY    ROUND(holding_tax + conservancy_tax + lighting_tax - quarterly_tax)::int DESC;
+	--09-110-0043-00  17-322-0044-00  11-098-0049-01
+5)Active Assesment Data for All elegible Taxpayer (With Taxpayer ID)
+6)Taxpayer wise detail Dues/Arear data (With Taxpayer ID)
+
+
+****Check Duplicated Assesment 
+--select  xtaxcode,count(*) from holding_assessments where is_active =true
+--group by xtaxcode having count(*)>1
+with ranked as (
+    select a.zid, a.xtaxcode, a.xassesid, a.xeffective_date, a.xassessed_date, a.xyearly_tax,
+    row_number() over (partition by a.zid, a.xtaxcode order by a.xeffective_date desc nulls last,
+	a.xassessed_date  desc nulls last,a.ztime desc nulls last,a.xassesid desc) as rn, 
+	count(*) over (partition by a.zid, a.xtaxcode) as n from holding_assessments a    where a.is_active
+)
+select case when rn = 1 then 'KEEP' else 'DEACTIVATE' end as action, *
+from ranked where n > 1 order by zid, xtaxcode, rn;
+
+****Remove/Deactivate Duplicated Assesment 
+begin;
+
+with ranked as (
+    select zid, xtaxcode, xassesid,row_number() over ( partition by zid, xtaxcode order by xeffective_date desc nulls last,
+	xassessed_date  desc nulls last, ztime desc nulls last, xassesid desc) as rn from holding_assessments    where is_active
+)
+update holding_assessments a set is_active = false,zutime= localtimestamp,
+    xremarks  = left(coalesce(xremarks || ' | ', '') || 'Superseded (duplicate active)', 100)
+from ranked r where a.zid = r.zid and a.xtaxcode = r.xtaxcode and a.xassesid = r.xassesid and r.rn > 1;
+
+-- check: must return 0 rows
+select zid, xtaxcode, count(*) from holding_assessments where is_active group by zid, xtaxcode having count(*) > 1;
+commit;   -- or rollback; if something looks wrong
